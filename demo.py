@@ -21,7 +21,7 @@ if module_path not in sys.path:
 # Utility code.
 from src.util.load_data import load_data, get_data_sem_eval
 from src.util.load_embeddings import load_embeddings
-from src.layers.Attention import Attention as Attention
+from src.layers.basic_attention import Attention as Attention
 from src.util.metrics import f1, precision, recall
 from src.util.preprocessor import TextPreProcessor
 
@@ -138,15 +138,6 @@ def predict(text):
         "confidence": float(confidence),
         "attentionWeights": attn_weights.tolist(),
     }
-
-
-@app.route('/status', methods=['GET'])
-@cross_origin()
-def status():
-    test = json.dumps([{
-        'connected': True
-    }])
-    return test
 
 
 @app.route('/tweets/train/sample', methods=['GET'])

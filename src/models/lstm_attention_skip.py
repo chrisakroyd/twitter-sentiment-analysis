@@ -2,7 +2,7 @@ from keras.layers import Input, Dense, Bidirectional, Dropout, concatenate, CuDN
 from keras.regularizers import l2
 from keras.optimizers import RMSprop
 from keras.models import Model
-from src.layers.Attention import Attention
+from src.layers.basic_attention import Attention
 from metrics import f1
 from models.TextModel import TextModel
 
