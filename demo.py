@@ -1,157 +1,163 @@
-import keras.backend as K
 import os
-import sys
+import random
+import numpy as np
+import tensorflow as tf
+from src import config, constants, demo_utils, models, pipeline, train_utils, util, tokenizer as toke, preprocessing as prepro
 
-# Only use the amount of memory we require rather than the maximum
-if 'tensorflow' == K.backend():
-    import tensorflow as tf
-    from keras.backend.tensorflow_backend import set_session
-    config = tf.ConfigProto()
-    config.gpu_options.allow_growth = True
-    config.gpu_options.visible_device_list = "0"
-    set_session(tf.Session(config=config))
-
-module_path = os.path.abspath(os.path.join('./src/neural_backend'))
-
-print(module_path)
-
-if module_path not in sys.path:
-    sys.path.append(module_path)
-
-# Utility code.
-from src.util.load_data import load_data, get_data_sem_eval
-from src.util.load_embeddings import load_embeddings
-from src.layers.basic_attention import Attention as Attention
-from src.metrics import f1, precision, recall
-from src.util.preprocessor import TextPreProcessor
-
-from keras.layers import Input, Dense, Bidirectional, Dropout, LSTM, Embedding, SpatialDropout1D, GaussianNoise
-from keras.regularizers import l2
-from keras.optimizers import RMSprop
-from keras.models import Model
-from keras.preprocessing.sequence import pad_sequences
-
-from flask import Flask, json, request
-from flask_cors import CORS, cross_origin
-
-app = Flask(__name__)
-cors = CORS(app)
-app.config['CORS_HEADERS'] = 'Content-Type'
-
-MAX_FEATS = 150000
-
-# Paths to data sets
-sem_eval_path = './data/sem_eval/full/'
-custom = './data/custom/sem_eval_balanced_with_sent_140.csv'
-# Paths to glove embeddings.
-glove_path = './data/embeddings/glove.twitter.27B.200d.txt'
-embed_dims = 200
-embed_type = 'GLOVE'
-BATCH_SIZE = 128
-EPOCHS = 50
-LEARN_RATE = 0.001
-CLIP_NORM = 5.0
-NUM_CLASSES = 12
-RNN_UNITS = 200
-L2_REG = 0.0001
-SEQUENCE_LENGTH = 40
-
-preprocessor = TextPreProcessor()
-
-sem_eval = get_data_sem_eval(sem_eval_path)
-
-(x_train, y_train), (x_val, y_val), word_index, num_classes, lb, tokenizer = load_data(path=sem_eval_path,
-                                                                                       data_type='sem_eval',
-                                                                                       max_features=MAX_FEATS)
-
-# (x_train, y_train), (x_val, y_val), word_index, num_classes, lb, tokenizer = load_data(path=custom, max_features=MAX_FEATS)
-
-embedding_matrix = load_embeddings(path=glove_path,
-                                   embedding_type=embed_type,
-                                   word_index=word_index,
-                                   max_features=MAX_FEATS,
-                                   embedding_dimensions=embed_dims)
-
-vocab_size = len(word_index) + 1
-input_length = x_train.shape[1]
-embed_dim = embed_dims
-
-rnn_input = Input(shape=(input_length,))
-
-embedding = Embedding(vocab_size,
-                              embed_dim,
-                              weights=[embedding_matrix],
-                              input_length=input_length,
-                              name="embedding")(rnn_input)
-
-spatial_dropout_1 = SpatialDropout1D(0.3, name="spatial_dropout")(embedding)
-
-noise = GaussianNoise(0.2, name="noise")(spatial_dropout_1)
-
-bi_gru_1 = Bidirectional(LSTM(RNN_UNITS,
-                                           return_sequences=True,
-                                           recurrent_regularizer=l2(L2_REG),
-                                           kernel_regularizer=l2(L2_REG),
-                                           name="bi_gru_1"))(noise)
-
-bi_gru_1 = Dropout(0.3, name="bi_gru_1_dropout")(bi_gru_1)
-
-bi_gru_2 = Bidirectional(LSTM(RNN_UNITS,
-                                           return_sequences=True,
-                                           recurrent_regularizer=l2(L2_REG),
-                                           kernel_regularizer=l2(L2_REG),
-                                           name="bi_gru_2"))(bi_gru_1)
-
-bi_gru_2 = Dropout(0.3, name="bi_gru_2_dropout")(bi_gru_2)
-
-attention, weights = Attention(return_attention=True)(bi_gru_2)
-
-drop_1 = Dropout(0.5, name="attention_dropout")(attention)
-
-outputs = Dense(num_classes, activation='softmax', name="output")(drop_1)
-
-global model
-model = Model(inputs=rnn_input, outputs=[outputs, weights])
-
-model.compile(loss='categorical_crossentropy', optimizer=RMSprop(lr=LEARN_RATE, clipnorm=CLIP_NORM), metrics=[precision, recall, f1])
-
-model.load_weights('./model_checkpoints/BiLSTMAttention/BiLSTMAttention.hdf5')
-
-val_predictions = model.predict(x=x_val)
+API_VERSION = 1
+BAD_REQUEST_CODE = 400
 
 
-def predict(text):
-    origText = text
-    processed = preprocessor.preprocess(text)
-    # Number of cells used by this input
-    rel_cells = (SEQUENCE_LENGTH - len(processed.split()))
-    text = pad_sequences(tokenizer.texts_to_sequences([processed]), maxlen=SEQUENCE_LENGTH)
-    prediction, weights = model.predict(x=text)
-    pred_class = lb.inverse_transform(prediction)[0]
-    confidence = prediction[0][prediction.argmax(axis=-1)][0]
-    attn_weights = weights[0][rel_cells:]
+def demo(sess_config, params):
+    # Although bad practice, I don't want to force people to install unnecessary dependencies to run this repo.
+    from flask import Flask, json, request, send_from_directory
 
-    return {
-        "originalText": origText,
-        "processed": processed,
-        "classification": pred_class,
-        "confidence": float(confidence),
-        "attentionWeights": attn_weights.tolist(),
-    }
+    # TODO This is a mess and shouldn't be here but is neccessary for demo_ui development.
+    # Comes from https://gist.github.com/blixt/54d0a8bf9f64ce2ec6b8
+    def add_cors_headers(response):
+        response.headers['Access-Control-Allow-Origin'] = '*'
+        if request.method == 'OPTIONS':
+            response.headers['Access-Control-Allow-Methods'] = 'DELETE, GET, POST, PUT'
+            headers = request.headers.get('Access-Control-Request-Headers')
+            if headers:
+                response.headers['Access-Control-Allow-Headers'] = headers
+        return response
+
+    app = Flask(__name__, static_folder=params.dist_dir)
+    app.after_request(add_cors_headers)
+
+    model_dir, _ = util.save_paths(params)
+    word_index_path, _, char_index_path, pos_index_path = util.index_paths(params)
+    examples_path = util.examples_path(params)
+    embedding_paths = util.embedding_paths(params)
+    meta_path = util.meta_path(params)
+    classes_path = util.classes_path(params)
+
+    json_paths = (word_index_path, char_index_path, examples_path, meta_path, classes_path, )
+    word_index, char_index, examples, meta, classes = util.load_multiple_jsons(paths=json_paths)
+    reverse_classes = {value: key for key, value in classes.items()}
+
+    tokenizer = toke.Tokenizer(lower=False,
+                               oov_token=params.oov_token,
+                               word_index=word_index,
+                               char_index=char_index,
+                               trainable_words=params.trainable_words,
+                               filters=None)
+
+    vocabs = util.load_vocab_files(paths=(word_index_path, char_index_path, pos_index_path))
+    word_matrix, trainable_matrix, character_matrix = util.load_numpy_files(paths=embedding_paths)
+    tables = pipeline.create_lookup_tables(vocabs)
+    # Keep sess alive as long as the server is live, probably not best practice but it works @TODO Improve this.
+    sess = tf.Session(config=sess_config)
+    sess.run(tf.tables_initializer())
+    # Initialise the model, pipelines + placeholders.
+    if params.model_type == constants.ModelTypes.ATTENTION:
+        model = models.AttentionModel(word_matrix, character_matrix, trainable_matrix, meta['num_classes'], params)
+    elif params.model_type == constants.ModelTypes.CONC_POOL:
+        model = models.ConcatPoolingModel(word_matrix, character_matrix, trainable_matrix, meta['num_classes'], params)
+    elif params.model_type == constants.ModelTypes.POOL:
+        model = models.PoolingModel(word_matrix, character_matrix, trainable_matrix, meta['num_classes'], params)
+    else:
+        raise ValueError(constants.ErrorMessages.INVALID_MODEL_TYPE.format(model_type=params.model_type))
+
+    pipeline_placeholders = pipeline.create_placeholders()
+    training_flag = tf.placeholder_with_default(False, (), name='training_flag')
+    demo_dataset, demo_iter = pipeline.create_demo_pipeline(params, tables, pipeline_placeholders)
+    demo_placeholders = demo_iter.get_next()
+
+    if params.model_type == constants.ModelTypes.ATTENTION:
+        logits, prediction, attn_weights = model(demo_placeholders, training=training_flag)
+    else:
+        raise ValueError(constants.ErrorMessages.DEMO_UNSUPPORTED_MODEL.format(model_type=params.model_type))
+
+    demo_outputs = [logits, prediction, attn_weights]
+    sess.run(tf.global_variables_initializer())
+
+    saver = train_utils.get_saver(ema_decay=params.ema_decay, ema_vars_only=True)
+    saver.restore(sess, tf.train.latest_checkpoint(model_dir))
+
+    @app.route('/api/v{0}/model/predict'.format(API_VERSION), methods=['POST'])
+    def predict():
+        data = request.get_json()
+
+        if 'text' not in data:
+            return json.dumps(demo_utils.get_error_response(constants.ErrorMessages.NO_TEXT,
+                                                            data, error_code=1)), BAD_REQUEST_CODE
+
+        text = prepro.clean(data['text'])
+        tokens, modified_tokens, tags = tokenizer.tokenize(text)
+
+        if len(data['text']) <= 0 or len(tokens) <= 0:
+            return json.dumps(demo_utils.get_error_response(constants.ErrorMessages.INVALID_TEXT,
+                                                            data, error_code=2)), BAD_REQUEST_CODE
+
+        return json.dumps(process(tokens, modified_tokens, tags, data))
+
+    @app.route('/api/v{0}/model/predictTokens'.format(API_VERSION), methods=['POST'])
+    def predict_tokens():
+        data = request.get_json()
+
+        if 'tokens' not in data:
+            return json.dumps(demo_utils.get_error_response(constants.ErrorMessages.NO_TOKENS,
+                                                            data, error_code=3)), BAD_REQUEST_CODE
+
+        if 'text' not in data:
+            return json.dumps(demo_utils.get_error_response(constants.ErrorMessages.NO_TEXT,
+                                                            data, error_code=1)), BAD_REQUEST_CODE
+        text = prepro.clean(data['text'])
+        tokens, _, tags = tokenizer.tokenize(text)
+        modified_tokens = data['tokens']
+
+        if len(tokens) <= 0:
+            return json.dumps(demo_utils.get_error_response(constants.ErrorMessages.INVALID_TOKENS,
+                                                            data, error_code=4)), BAD_REQUEST_CODE
+
+        return json.dumps(process(tokens, modified_tokens, tags, data))
+
+    def process(tokens, modified_tokens, tags, data):
+        sess.run(demo_iter.initializer, feed_dict={
+            'tokens:0': np.array([modified_tokens], dtype=np.str),
+            'orig_tokens:0': np.array([tokens], dtype=np.str),
+            'tags:0': np.array([tags], dtype=np.str),
+            'num_tokens:0': np.array([len(tokens)], dtype=np.int32),
+        })
+        _, probs, attn_out = sess.run(fetches=demo_outputs)
+        preds = [reverse_classes[np.argmax(prob)] for prob in probs.tolist()]
+        probs = probs.tolist()
+        attn_out = attn_out.tolist()
+        return demo_utils.get_predict_response(tokens, probs, preds, attn_out, data)
+
+    @app.route('/api/v{0}/examples'.format(API_VERSION), methods=['GET'])
+    def get_example():
+        num_examples = int(request.args.get('numExamples'))
+        return json.dumps({
+            'numExamples': num_examples,
+            'data': [examples[i] for i in random.sample(range(len(examples)), k=num_examples)]
+        })
+
+    @app.route('/api/v{0}/classes'.format(API_VERSION), methods=['GET'])
+    def get_classes():
+        num_classes = len(classes)
+        return json.dumps({
+            'numClasses': num_classes,
+            'classes': reverse_classes,
+        })
+
+    @app.route('/', defaults={'path': ''})
+    @app.route('/<path:path>')
+    def serve(path):
+        if path != '' and os.path.exists(os.path.join(params.dist_dir, path)):
+            return send_from_directory(params.dist_dir, path)
+        else:
+            return send_from_directory(params.dist_dir, 'index.html')
+
+    return app
 
 
-@app.route('/tweets/train/sample', methods=['GET'])
-@cross_origin()
-def tweet_sample():
-    sample = sem_eval.sample(n=10)
-    test = sample.to_json()
-    return test
+if __name__ == '__main__':
+    defaults = util.namespace_json(path=constants.FilePaths.DEFAULTS)
+    flags = config.model_config(defaults).FLAGS
+    params = util.load_config(flags, util.config_path(flags))  # Loads a pre-existing config otherwise == params
+    app = demo(config.gpu_config(), params)
+    app.run(port=params.demo_server_port)
 
-
-@app.route('/tweets/process', methods=['POST'])
-@cross_origin()
-def process():
-    data = request.get_json()
-
-    respon = predict(data['text'])
-    return json.dumps([respon])

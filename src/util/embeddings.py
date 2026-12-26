@@ -1,13 +1,24 @@
 import numpy as np
 
 
-def create_vocab(embedding_index):
-    return set([e for e, _ in embedding_index.items()])
+def generate_matrix(index, embedding_dimensions=300, skip_zero=True, scale=0.1):
+    """ Generates a matrix of shape [len(index), embedding_dimension] and initializes it with a
+        random normal distribution.
 
+        Args:
+            index: A dict of word to index.
+            embedding_dimensions: Dimension of the embeddings.
+            skip_zero: Whether or not 0 represents a padding character.
+            scale: Standard Deviation of the normal distribution.
+        Returns:
+            Embedding index with any trainable words set to all zero.
+    """
+    if skip_zero:
+        rows = len(index) + 1
+    else:
+        rows = len(index)
 
-def generate_matrix(index, embedding_dimensions=300, skip_zero=True):
-    rows = len(index) + 1 if skip_zero else len(index)
-    matrix = np.random.normal(scale=0.1, size=(rows, embedding_dimensions))
+    matrix = np.random.normal(scale=scale, size=(rows, embedding_dimensions))
 
     if skip_zero:
         matrix[0] = np.zeros(embedding_dimensions)
@@ -15,22 +26,35 @@ def generate_matrix(index, embedding_dimensions=300, skip_zero=True):
     return matrix
 
 
-def generate_trainable_matrix(embedding_index, word_index, embedding_dimensions, trainable_words):
-    trainable_matrix = np.zeros((len(trainable_words) + 1, embedding_dimensions))
-    valid_word_range = len(word_index) - len(trainable_words)
+def zero_out_trainables(embedding_index, word_index, embedding_dimensions, trainable_words):
+    """ Function that zeroes out trainable words in the embedding index.
 
+        For trainable embeddings we only use the embedding from the trainable matrix, to ensure that
+        there is no pre-trained influence on these words we zero out the embedding in the pre-trained embedding
+        index.
+
+        Args:
+            embedding_index: A dict of word to embedding mappings.
+            word_index: A dict of word to index mappings.
+            embedding_dimensions: Dimension of the embeddings.
+            trainable_words: A list of string keys for trainable words.
+        Returns:
+            Embedding index with any trainable words set to all zero.
+    """
     for word in trainable_words:
-        if word in word_index:
-            # Zero out the vector for this word in the pre-trained index.
-            embedding_index[word] = np.zeros((embedding_dimensions, ))
-            # Randomly initialise the trainable word.
-            trainable_matrix[(word_index[word] - valid_word_range)] = np.random.normal(scale=0.1,
-                                                                                       size=(embedding_dimensions, ))
-
-    return trainable_matrix, embedding_index
+        assert word in word_index
+        # Zero out the vector for this word in the pre-trained index.
+        embedding_index[word] = np.zeros((embedding_dimensions, ), dtype=np.float32)
+    return embedding_index
 
 
 def read_embeddings_file(path):
+    """ Function for reading GloVe/FastText embeddings.
+        Args:
+            path: Path to the embeddings file.
+        Returns:
+            Embedding index mapping words to an n dimensional vector.
+    """
     embedding_index = {}
     with open(path, 'r', encoding='utf-8') as f:
         for i, line in enumerate(f):
@@ -40,13 +64,21 @@ def read_embeddings_file(path):
                 print('Detected FastText vector format.')
                 continue
             word = values[0]
-            coefs = np.asarray(values[1:], dtype='float32')
+            coefs = np.asarray(values[1:], dtype=np.float32)
             embedding_index[word] = coefs
 
     return embedding_index
 
 
 def create_embedding_matrix(embedding_index, word_index, embedding_dimensions):
+    """ Converts the embedding index into an embedding matrix.
+        Args:
+            embedding_index: Path to the embeddings file.
+            word_index: A dict of word: index mappings
+            embedding_dimensions: Dimension of the output embeddings.
+        Returns:
+            A numpy matrix of shape [num_words + 1, embedding_dimension].
+    """
     embedding_matrix = np.zeros((len(word_index) + 1, embedding_dimensions))
 
     for word, index in word_index.items():
@@ -62,31 +94,36 @@ def create_embedding_matrix(embedding_index, word_index, embedding_dimensions):
     return embedding_matrix
 
 
-def load_embedding(path,
-                   word_index,
-                   embedding_dimensions=300,
-                   trainable_embeddings=[],
-                   embedding_index=None):
+def load_embedding_file(path, word_index, embedding_dimensions=300, trainable_embeddings=[], embedding_index=None):
+    """ Function for reading embedding matrices saved with numpy.
+        Args:
+            path: A string path to a GLoVe/FastText formatted embedding file.
+            word_index: A dict mapping of word: index
+            embedding_dimensions: The dimension of the embeddings.
+            trainable_embeddings: A list of words which are trainable. (e.g. OOV)
+            embedding_index: A pre-loaded dict of word: vector mapping.
+        Returns:
+            A list of embedding matrices (In order of paths)
+    """
     # Read the given embeddings file if its not given.
     embedding_index = embedding_index if embedding_index is not None else read_embeddings_file(path)
 
     if len(trainable_embeddings) > 0:
-        trainable_matrix, embedding_index = generate_trainable_matrix(embedding_index,
-                                                                      word_index,
-                                                                      embedding_dimensions,
-                                                                      trainable_embeddings)
-    else:
-        trainable_matrix = np.zeros((1, embedding_dimensions))
+        embedding_index = zero_out_trainables(embedding_index, word_index,
+                                              embedding_dimensions, trainable_embeddings)
 
     embedding_matrix = create_embedding_matrix(embedding_index, word_index, embedding_dimensions)
 
-    return embedding_matrix, trainable_matrix
+    return embedding_matrix
 
 
-def load_embeddings(embedding_paths):
-    word_embedding_path, trainable_embedding_path, char_embedding_path = embedding_paths
-    print('Loading Embeddings...')
-    word_matrix = np.load(word_embedding_path)
-    trainable_matrix = np.load(trainable_embedding_path)
-    character_matrix = np.load(char_embedding_path)
-    return word_matrix, trainable_matrix, character_matrix
+def load_numpy_files(paths):
+    """ Function for reading embedding matrices saved with numpy.
+        Args:
+            paths: A string or iterable of string paths.
+        Returns:
+            A list of numpy matrices (In order of paths)
+    """
+    if isinstance(paths, str):
+        paths = [paths]
+    return [np.load(path) for path in paths]

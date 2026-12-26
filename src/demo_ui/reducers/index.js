@@ -1,6 +1,4 @@
-import tweets from './tweets';
-import models from './models';
-import activeText from './activeText';
-import results from './results';
+import text from './text';
+import predictions from './predictions';
 
-export default { tweets, models, activeText, results };
+export default { text, predictions };

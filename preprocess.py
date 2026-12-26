@@ -1,26 +1,31 @@
-from src.util import namespace_json
-from src.constants import FilePaths
-from src.config import model_config
-from src.preprocessing import process_semeval, process_sent_140
-
-sent_140_path = './data/sent_140/training.1600000.processed.noemoticon.csv'
-sem_eval_path = './data/sem_eval/full/'
-sem_eval_2017_path = './data/sem_eval/2017_dataset/'
+from src import config, constants, util
+from src import preprocessing as prepro
 
 
 def preprocess(params):
-    dataset = params.dataset.lower()
+    dataset = params.dataset.lower().strip()
+    util.make_dirs(util.get_directories(params))
 
-    if dataset == 'sent_140':
-        process_sent_140(sent_140_path, params)
-    elif dataset == 'semeval_2017':
-        process_semeval(sem_eval_2017_path, params)
-    elif dataset == 'semeval':
-        process_semeval(sem_eval_path, params)
+    output_dir = util.processed_data_directory(params)
+
+    # Prompt user for confirmation if this action overwrites existing data.
+    if util.directory_exists(output_dir) and not util.directory_is_empty(output_dir):
+        if not util.yes_no_prompt(constants.Prompts.DATA_EXISTS):
+            exit(0)
+
+    if dataset == constants.Datasets.SEM_EVAL:
+        data = prepro.get_data_sem_eval(constants.FilePaths.SEM_EVAL)
+        prepro.process(params, data)
+    elif dataset == constants.Datasets.SEM_EVAL_2017:
+        data = prepro.get_data_sem_eval(constants.FilePaths.SEM_EVAL_2017)
+        prepro.process(params, data)
+    elif dataset == constants.Datasets.SENT_140:
+        data = prepro.get_data_sent_140(constants.FilePaths.SENT_140, max_examples=params.max_examples)
+        prepro.process(params, data)
     else:
-        raise ValueError('Invalid dataset provided.')
+        raise NotImplementedError('Unsupported dataset: Valid datasets are {}.'.format('squad'))
 
 
 if __name__ == '__main__':
-    defaults = namespace_json(path=FilePaths.defaults.value)
-    preprocess(model_config(defaults))
+    defaults = util.namespace_json(path=constants.FilePaths.DEFAULTS)
+    preprocess(config.model_config(defaults))

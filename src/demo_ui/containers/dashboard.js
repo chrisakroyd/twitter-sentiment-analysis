@@ -1,30 +1,32 @@
 import { connect } from 'react-redux';
-import { withRouter } from 'react-router-dom';
 
 // Actions
-import { getPrediction, getTweets } from '../actions/compositeActions';
-import { setInputText } from '../actions/textInputActions';
-import Dashboard from '../components/Dashboard/Dashboard';
+import { getPrediction, predictWithTokens, getExample, setText } from '../actions/compositeActions';
+import { toggleToken } from '../actions/predictActions';
+import Demo from '../components/Demo';
 
 
 const mapStateToProps = state =>
   ({
-    activeView: state.appState.activeView,
-    tweets: state.tweets,
-    activeText: state.activeText,
+    text: state.text,
+    predictions: state.predictions,
   });
 
 const mapDispatchToProps = dispatch => ({
-  tweetRefresh: () => {
-    dispatch(getTweets());
+  loadExample: () => {
+    dispatch(getExample());
   },
   process: () => {
     console.log('process');
     dispatch(getPrediction());
   },
+  toggleToken: (index) => {
+    dispatch(toggleToken(index));
+    dispatch(predictWithTokens());
+  },
   setText: (text) => {
-    dispatch(setInputText(text));
+    dispatch(setText(text));
   },
 });
 
-export default withRouter(connect(mapStateToProps, mapDispatchToProps)(Dashboard));
+export default connect(mapStateToProps, mapDispatchToProps)(Demo);
