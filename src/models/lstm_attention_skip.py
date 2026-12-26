@@ -55,7 +55,7 @@ class BiLSTMAttentionSkip(TextModel):
 
         return model
 
-    def build(self, vocab_size, embedding_matrix, afinn_matrix, input_length=5000, embed_dim=200, summary=True):
+    def build(self, vocab_size, embedding_matrix, input_length=5000, embed_dim=200, summary=True):
         model = self.create_model(vocab_size, embedding_matrix, input_length, embed_dim)
 
         model.compile(loss='categorical_crossentropy', optimizer=RMSprop(lr=self.LEARN_RATE, clipnorm=CLIP_NORM),

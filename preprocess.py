@@ -1,4 +1,4 @@
-from .src.util import namespace_json
+from src.util import namespace_json
 from src.constants import FilePaths
 from src.config import model_config
 from src.preprocessing import process_semeval, process_sent_140
@@ -9,11 +9,13 @@ sem_eval_2017_path = './data/sem_eval/2017_dataset/'
 
 
 def preprocess(params):
-    if params.data == 'sent_140':
+    dataset = params.dataset.lower()
+
+    if dataset == 'sent_140':
         process_sent_140(sent_140_path, params)
-    elif params.data == 'semeval_2017':
+    elif dataset == 'semeval_2017':
         process_semeval(sem_eval_2017_path, params)
-    elif params.data == 'semeval':
+    elif dataset == 'semeval':
         process_semeval(sem_eval_path, params)
     else:
         raise ValueError('Invalid dataset provided.')
